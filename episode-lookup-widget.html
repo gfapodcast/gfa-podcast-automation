@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Episode Lookup Widget</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            padding: 20px;
+            background: transparent;
+        }
+        
+        .widget-container {
+            max-width: 600px;
+            margin: 0 auto;
+        }
+        
+        .status-message {
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 15px;
+            display: none;
+        }
+        
+        .status-loading {
+            background: #e3f2fd;
+            color: #1976d2;
+            border: 1px solid #90caf9;
+        }
+        
+        .status-error {
+            background: #ffebee;
+            color: #c62828;
+            border: 1px solid #ef5350;
+        }
+        
+        .status-success {
+            background: #e8f5e9;
+            color: #2e7d32;
+            border: 1px solid #66bb6a;
+        }
+        
+        .lookup-button {
+            background: #2196F3;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            font-size: 16px;
+            border-radius: 5px;
+            cursor: pointer;
+            width: 100%;
+            transition: background 0.3s;
+        }
+        
+        .lookup-button:hover {
+            background: #1976D2;
+        }
+        
+        .lookup-button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        
+        .debug-info {
+            margin-top: 20px;
+            padding: 10px;
+            background: #f5f5f5;
+            border-radius: 5px;
+            font-size: 12px;
+            font-family: monospace;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="widget-container">
+        <div id="statusMessage" class="status-message"></div>
+        <button id="lookupButton" class="lookup-button">Look Up My Episodes</button>
+        <div id="debugInfo" class="debug-info"></div>
+    </div>
+
+    <script type="text/javascript" src="https://js.jotform.com/JotFormCustomWidget.min.js"></script>
+    <script>
+        // Configuration
+        const CONFIG = {
+            // Your Apps Script Web App URL
+            lookupServiceUrl: 'https://script.google.com/macros/s/AKfycbx-4Pv3U1NAWieVHYU_qDHbor0E0yDGBNKA7SBoV_rCrc9DckWgDf0H1FHeHKfpTZmm/exec',
+            
+            // Jotform field names (unique names from your form)
+            fields: {
+                email: 'contributorEmail',
+                role: 'contributorRole',
+                contributorName: 'contributorName',  // Hidden field we'll populate
+                selectedEpisode: 'selectedEpisode',
+                episodeDetails: 'episodeDetails27'
+            },
+            
+            // Debug mode - set to false in production
+            debug: true
+        };
+
+        // State
+        let formData = {};
+        let episodes = [];
+
+        // Initialize widget
+        JFCustomWidget.subscribe("ready", function() {
+            log("Widget ready, initializing...");
+            
+            // Get initial field values
+            updateFormData();
+            
+            // Listen for field changes
+            JFCustomWidget.subscribe("populate", function(data) {
+                log("Form data updated", data);
+                updateFormData();
+            });
+            
+            // Set up button click handler
+            document.getElementById('lookupButton').addEventListener('click', handleLookup);
+            
+            log("Widget initialized successfully");
+        });
+
+        // Update our local copy of form data
+        function updateFormData() {
+            formData = {
+                email: JFCustomWidget.getFieldValue(CONFIG.fields.email) || '',
+                role: JFCustomWidget.getFieldValue(CONFIG.fields.role) || ''
+            };
+            log("Form data:", formData);
+        }
+
+        // Handle lookup button click
+        async function handleLookup() {
+            log("Lookup button clicked");
+            
+            // Get fresh values
+            updateFormData();
+            
+            // Validate
+            if (!formData.email) {
+                showMessage("Please enter your email address", "error");
+                return;
+            }
+            
+            if (!formData.role) {
+                showMessage("Please select your role (writer or reader)", "error");
+                return;
+            }
+            
+            // Disable button and show loading
+            setButtonState(false, "Looking up episodes...");
+            showMessage("Searching for your episodes...", "loading");
+            
+            try {
+                // Call the Apps Script lookup service
+                const url = `${CONFIG.lookupServiceUrl}?email=${encodeURIComponent(formData.email)}&type=${encodeURIComponent(formData.role)}`;
+                log("Calling lookup service:", url);
+                
+                const response = await fetch(url);
+                const data = await response.json();
+                
+                log("Lookup response:", data);
+                
+                if (data.error) {
+                    // No episodes found or error
+                    handleNoEpisodes(data.error);
+                } else {
+                    // Episodes found
+                    handleEpisodesFound(data);
+                }
+                
+            } catch (error) {
+                log("Lookup error:", error);
+                showMessage("An error occurred while looking up your episodes. Please try again.", "error");
+                setButtonState(true, "Look Up My Episodes");
+            }
+        }
+
+        // Handle case where no episodes found
+        function handleNoEpisodes(errorMessage) {
+            log("No episodes found:", errorMessage);
+            showMessage(errorMessage, "error");
+            setButtonState(true, "Try Again");
+            
+            // Tell Jotform to show Page 2 (no episodes page) and hide Page 3
+            JFCustomWidget.sendSubmit({
+                valid: true,
+                value: JSON.stringify({
+                    hasEpisodes: false,
+                    message: errorMessage
+                })
+            });
+        }
+
+        // Handle case where episodes were found
+        function handleEpisodesFound(data) {
+            log("Episodes found:", data);
+            episodes = data.episodes;
+            
+            showMessage(`Welcome back, ${data.name}! Found ${episodes.length} episode(s).`, "success");
+            
+            // Store contributor name in hidden field
+            JFCustomWidget.sendData({
+                name: CONFIG.fields.contributorName,
+                value: data.name
+            });
+            
+            // Populate episode radio buttons
+            populateEpisodeOptions(episodes);
+            
+            // Tell Jotform episodes were found
+            JFCustomWidget.sendSubmit({
+                valid: true,
+                value: JSON.stringify({
+                    hasEpisodes: true,
+                    contributorName: data.name,
+                    episodeCount: episodes.length,
+                    episodes: episodes
+                })
+            });
+            
+            setButtonState(true, "Look Up My Episodes");
+        }
+
+        // Populate the episode radio button options on Page 3
+        function populateEpisodeOptions(episodes) {
+            log("Populating episode options:", episodes);
+            
+            // Format episode options for radio buttons
+            const options = episodes.map(ep => {
+                const textStatus = ep.hasText ? '✓' : 'Awaiting';
+                const audioStatus = ep.hasAudio ? '✓' : 'Awaiting';
+                
+                return {
+                    value: ep.id,
+                    text: `${ep.date} - ${ep.scripture} (Text: ${textStatus} | Audio: ${audioStatus})`
+                };
+            });
+            
+            log("Formatted options:", options);
+            
+            // Send options to Jotform
+            // Note: This assumes Jotform's API allows dynamic option setting
+            // If not, we'll need to use a different approach
+            JFCustomWidget.sendData({
+                name: CONFIG.fields.selectedEpisode,
+                options: options
+            });
+            
+            // Also send episode details for the first episode as default
+            if (episodes.length > 0) {
+                updateEpisodeDetails(episodes[0]);
+            }
+        }
+
+        // Update the episode details display
+        function updateEpisodeDetails(episode) {
+            const details = `
+Episode Details:
+────────────────
+Episode ID: ${episode.id}
+Air Date: ${episode.date}
+Scripture: ${episode.scripture}
+Writer: ${episode.writerName}
+Reader: ${episode.readerName}
+
+Current Status:
+Text: ${episode.textReceived || 'Awaiting upload'}
+Audio: ${episode.audioReceived || 'Awaiting upload'}
+            `.trim();
+            
+            log("Updating episode details:", details);
+            
+            JFCustomWidget.sendData({
+                name: CONFIG.fields.episodeDetails,
+                value: details
+            });
+        }
+
+        // Show status message
+        function showMessage(message, type) {
+            const messageEl = document.getElementById('statusMessage');
+            messageEl.textContent = message;
+            messageEl.className = `status-message status-${type}`;
+            messageEl.style.display = 'block';
+            
+            // Auto-hide success messages after 3 seconds
+            if (type === 'success') {
+                setTimeout(() => {
+                    messageEl.style.display = 'none';
+                }, 3000);
+            }
+        }
+
+        // Set button state
+        function setButtonState(enabled, text) {
+            const button = document.getElementById('lookupButton');
+            button.disabled = !enabled;
+            button.textContent = text;
+        }
+
+        // Debug logging
+        function log(...args) {
+            if (CONFIG.debug) {
+                console.log('[Episode Lookup Widget]', ...args);
+                
+                const debugEl = document.getElementById('debugInfo');
+                const timestamp = new Date().toLocaleTimeString();
+                const message = args.map(arg => 
+                    typeof arg === 'object' ? JSON.stringify(arg, null, 2) : arg
+                ).join(' ');
+                
+                debugEl.innerHTML += `<div>[${timestamp}] ${message}</div>`;
+                debugEl.style.display = 'block';
+                debugEl.scrollTop = debugEl.scrollHeight;
+            }
+        }
+
+        // Error handling
+        window.addEventListener('error', function(event) {
+            log("Global error:", event.error);
+            showMessage("An unexpected error occurred. Please refresh and try again.", "error");
+        });
+    </script>
+</body>
+</html>
